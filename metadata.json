@@ -1,0 +1,6 @@
+{
+  "name": "OCAQ — Müasir Restoran Menyusu",
+  "description": "OCAQ Baku — Kampaniyalar, xüsusi setlər və interaktiv restoran menyusu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

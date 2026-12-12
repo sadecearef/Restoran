@@ -1,0 +1,211 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email == 'arefvozz@gmail.com';
+    }
+
+    function isValidMenuCategory(cat) {
+      return cat in [
+        'toyuq-doneri',
+        'et-doneri',
+        'sorbalar',
+        'ana-yemekler',
+        'qarnirler',
+        'serin-ickiler',
+        'setler'
+      ];
+    }
+
+    function isValidMenuItem(data) {
+      return data.keys().hasAll(['name', 'price', 'category', 'isSet', 'isPopular', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'name',
+          'subtitle',
+          'description',
+          'price',
+          'originalPrice',
+          'category',
+          'image',
+          'tag',
+          'badgeType',
+          'isSet',
+          'isPopular',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 100)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+        data.price is number && data.price > 0 && data.price <= 10000 &&
+        (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice > 0 && data.originalPrice <= 10000)) &&
+        data.category is string && isValidMenuCategory(data.category) &&
+        (!('image' in data) || (data.image is string && data.image.size() <= 600)) &&
+        (!('tag' in data) || (data.tag is string && data.tag.size() <= 30)) &&
+        (!('badgeType' in data) || (data.badgeType in ['bestseller', 'popular', 'new'])) &&
+        data.isSet is bool &&
+        data.isPopular is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCampaignSlide(data) {
+      return data.keys().hasAll(['title', 'highlightValue', 'ctaLabel', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'kicker',
+          'title',
+          'highlightTop',
+          'highlightValue',
+          'highlightSuffix',
+          'ctaLabel',
+          'image',
+          'linkedItemId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        (!('kicker' in data) || (data.kicker is string && data.kicker.size() <= 80)) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        (!('highlightTop' in data) || (data.highlightTop is string && data.highlightTop.size() <= 80)) &&
+        data.highlightValue is string && data.highlightValue.size() >= 1 && data.highlightValue.size() <= 20 &&
+        (!('highlightSuffix' in data) || (data.highlightSuffix is string && data.highlightSuffix.size() <= 40)) &&
+        data.ctaLabel is string && data.ctaLabel.size() >= 1 && data.ctaLabel.size() <= 40 &&
+        (!('image' in data) || (data.image is string && data.image.size() <= 600)) &&
+        (!('linkedItemId' in data) || (data.linkedItemId is string && data.linkedItemId.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['userId', 'modeLabel', 'itemsSummary', 'total', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'userId',
+          'customerEmail',
+          'customerName',
+          'phone',
+          'address',
+          'note',
+          'modeLabel',
+          'itemsSummary',
+          'total',
+          'status',
+          'createdAt'
+        ]) &&
+        data.userId is string && isValidId(data.userId) &&
+        (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 160)) &&
+        (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 80)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+        data.modeLabel is string && data.modeLabel.size() >= 1 && data.modeLabel.size() <= 40 &&
+        data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 500 &&
+        data.total is number && data.total > 0 && data.total <= 50000 &&
+        data.status in ['Hazırlanır', 'Təhvil verildi'] &&
+        data.createdAt is timestamp;
+    }
+
+    // Connection check doc
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // Menu Items & Combo Sets (Public read, Admin-only write)
+    match /menu_items/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(itemId) &&
+        isValidMenuItem(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(itemId) &&
+        isValidMenuItem(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'subtitle',
+          'description',
+          'price',
+          'originalPrice',
+          'category',
+          'image',
+          'tag',
+          'badgeType',
+          'isSet',
+          'isPopular',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    // Campaign Slides (Public read, Admin-only write)
+    match /campaigns/{campaignId} {
+      allow get: if isValidId(campaignId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(campaignId) &&
+        isValidCampaignSlide(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(campaignId) &&
+        isValidCampaignSlide(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'kicker',
+          'title',
+          'highlightTop',
+          'highlightValue',
+          'highlightSuffix',
+          'ctaLabel',
+          'image',
+          'linkedItemId',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(campaignId);
+    }
+
+    // Customer Orders (Owner or Admin read; Authenticated owner create; Admin status update)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() &&
+        isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'Hazırlanır' &&
+        incoming().createdAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+  }
+}

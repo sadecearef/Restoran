@@ -1,0 +1,218 @@
+{
+  "entities": {
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "A restaurant dish or combo set managed by the admin.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of the dish or set"
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Short summary or portion info"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Ingredients and preparation description"
+        },
+        "price": {
+          "type": "number",
+          "description": "Current price in AZN"
+        },
+        "originalPrice": {
+          "type": "number",
+          "description": "Optional pre-discount price in AZN"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "toyuq-doneri",
+            "et-doneri",
+            "sorbalar",
+            "ana-yemekler",
+            "qarnirler",
+            "serin-ickiler",
+            "setler"
+          ],
+          "description": "Menu category identifier"
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Image URL or bundled asset path"
+        },
+        "tag": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Optional highlight label"
+        },
+        "badgeType": {
+          "type": "string",
+          "enum": ["bestseller", "popular", "new"],
+          "description": "Badge icon style"
+        },
+        "isSet": {
+          "type": "boolean",
+          "description": "True if item is a combo set"
+        },
+        "isPopular": {
+          "type": "boolean",
+          "description": "True if featured in Popular Sets"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["name", "price", "category", "isSet", "isPopular", "createdAt", "updatedAt"]
+    },
+    "CampaignSlide": {
+      "title": "CampaignSlide",
+      "description": "Promotional campaign slide managed by the admin.",
+      "type": "object",
+      "properties": {
+        "kicker": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Small eyebrow text"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Main campaign headline"
+        },
+        "highlightTop": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Gold card top line"
+        },
+        "highlightValue": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Discount percentage or value"
+        },
+        "highlightSuffix": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Discount suffix label"
+        },
+        "ctaLabel": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Button label"
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Campaign image URL"
+        },
+        "linkedItemId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional linked menu item ID"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["title", "highlightValue", "ctaLabel", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order linked to authenticated user UID.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the customer who placed the order"
+        },
+        "customerEmail": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Email of the customer"
+        },
+        "customerName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Customer display name"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Optional contact phone"
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional delivery address"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional kitchen note"
+        },
+        "modeLabel": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Order fulfillment mode"
+        },
+        "itemsSummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Formatted summary of ordered items"
+        },
+        "total": {
+          "type": "number",
+          "description": "Total amount in AZN"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Hazırlanır", "Təhvil verildi"],
+          "description": "Current kitchen fulfillment status"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["userId", "modeLabel", "itemsSummary", "total", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/menu_items/{itemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Publicly readable dishes and combo sets; admin-only writes."
+    },
+    "/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/CampaignSlide" },
+      "description": "Publicly readable promotional campaigns; admin-only writes."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Authenticated customer orders; owner or admin read, admin status updates."
+    }
+  }
+}
