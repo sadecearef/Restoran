@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ClipboardList, Home, LayoutGrid, Menu, Search, ShieldCheck, ShoppingCart, Tag, X } from 'lucide-react';
+import { ClipboardList, Flame, Home, Layers, LayoutGrid, Menu, Search, ShieldCheck, ShoppingCart, X } from 'lucide-react';
 import { playTapSound } from '../lib/feedback';
 import { MainTab } from '../types';
 
@@ -36,8 +36,9 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const navItems: { id: MainTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'home', label: 'Əsas səhifə', Icon: Home },
+    { id: 'offers', label: 'Kampaniyalar', Icon: Flame },
+    { id: 'sets', label: 'Setlər', Icon: Layers },
     { id: 'menu', label: 'Menyu', Icon: LayoutGrid },
-    { id: 'offers', label: 'Xüsusi Təkliflər', Icon: Tag },
     { id: 'orders', label: 'Sifarişlər', Icon: ClipboardList },
     { id: 'account', label: 'Admin & Qurucu Paneli', Icon: ShieldCheck },
   ];

@@ -13,10 +13,12 @@ import {
 import { campaignToMenuItem, formatCampaignPrice } from '../lib/campaignItem';
 import { MENU_CATEGORIES } from '../lib/categories';
 import { playTapSound } from '../lib/feedback';
+import { extractSetGroups, getSetGroupName } from '../lib/setGroups';
 import { DEFAULT_SITE_SETTINGS } from '../lib/siteSettings';
 import { CampaignSlide, MenuCategoryId, MenuItem, SiteSettings } from '../types';
 import { DishVisual } from './DishVisual';
 import { QuickSectionNav } from './QuickSectionNav';
+import { SetGroupSelector } from './SetGroupSelector';
 
 interface ShowcaseViewProps {
   campaigns: CampaignSlide[];
@@ -27,6 +29,7 @@ interface ShowcaseViewProps {
   onAddToCart: (item: MenuItem, quantity: number, sourceEl?: HTMLElement | null) => void;
   onSelectDish: (item: MenuItem) => void;
   onOpenMenuCategory: (category: MenuCategoryId) => void;
+  onOpenSets: () => void;
   onOpenOffers: () => void;
   onOpenAdmin: () => void;
 }
@@ -121,19 +124,23 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
   onAddToCart,
   onSelectDish,
   onOpenMenuCategory,
+  onOpenSets,
   onOpenOffers,
   onOpenAdmin,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyDeals, setOnlyDeals] = useState(false);
+  const [selectedSetGroup, setSelectedSetGroup] = useState<string>('hamisi');
   const localSearchRef = useRef<HTMLInputElement | null>(null);
 
   const effectiveSearchRef = searchInputRef ?? localSearchRef;
 
-  const setsCount = useMemo(
-    () => menuItems.filter((item) => item.isSet || item.category === 'setler').length,
+  const allSets = useMemo(
+    () => menuItems.filter((item) => item.isSet || item.category === 'setler'),
     [menuItems]
   );
+
+  const setsCount = allSets.length;
 
   const dishesCount = useMemo(
     () => menuItems.filter((item) => !item.isSet && item.category !== 'setler').length,
@@ -145,11 +152,16 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
     []
   );
 
+  const setGroups = useMemo(() => extractSetGroups(allSets), [allSets]);
+
   const popularSets = useMemo(() => {
     const sets = menuItems.filter((item) => item.isSet || item.isPopular);
+    if (selectedSetGroup !== 'hamisi') {
+      return sets.filter((s) => getSetGroupName(s) === selectedSetGroup);
+    }
     const prioritized = sets.filter((s) => s.isPopular);
-    return (prioritized.length > 0 ? prioritized : sets).slice(0, 14);
-  }, [menuItems]);
+    return prioritized.length > 0 ? prioritized : sets;
+  }, [menuItems, selectedSetGroup]);
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -159,7 +171,8 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
         const matchesQuery =
           !q ||
           item.name.toLowerCase().includes(q) ||
-          item.description.toLowerCase().includes(q);
+          item.description.toLowerCase().includes(q) ||
+          (item.subtitle && item.subtitle.toLowerCase().includes(q));
         const matchesDeals = !onlyDeals || Boolean(item.originalPrice || item.isSet);
         return matchesQuery && matchesDeals;
       })
@@ -312,13 +325,13 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
         )}
       </section>
 
-      {/* 2.5 QUICK SECTION SWITCHER (KAMPANİYALAR · SETLƏR · MENYULAR) */}
+      {/* 2.5 QUICK SECTION SWITCHER (KAMPANİYALAR · SETLƏR · MENYU) */}
       <QuickSectionNav
         campaignsCount={campaigns.length}
         setsCount={setsCount}
         menusCount={dishesCount}
         onOpenCampaigns={onOpenOffers}
-        onOpenSets={() => onOpenMenuCategory('setler')}
+        onOpenSets={onOpenSets}
         onOpenMenus={() => onOpenMenuCategory('hamisi')}
       />
 
@@ -510,13 +523,24 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
 
           <button
             type="button"
-            onClick={() => onOpenMenuCategory('setler')}
+            onClick={onOpenSets}
             className="inline-flex items-center gap-1 text-xs font-semibold text-[#E4C27A] hover:text-[#F3D892]"
           >
             <span>Hamısına bax</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
+
+        {setGroups.length > 0 && (
+          <div className="mb-2">
+            <SetGroupSelector
+              groups={setGroups}
+              totalCount={allSets.length}
+              selectedGroup={selectedSetGroup}
+              onSelectGroup={setSelectedSetGroup}
+            />
+          </div>
+        )}
 
         {popularSets.length === 0 ? (
           <div className="relative flex flex-col items-center justify-center overflow-hidden rounded-[14px] border border-[#D4AF66]/30 bg-[#0A0806] px-3 py-4.5 text-center shadow-[0_8px_22px_rgba(0,0,0,0.5)]">
@@ -630,7 +654,9 @@ export const ShowcaseView: React.FC<ShowcaseViewProps> = ({
                           className="h-3 w-3 shrink-0 fill-[#E4C27A] text-[#E4C27A]"
                           aria-hidden="true"
                         />
-                        <span className="truncate font-medium text-[#D8CFC2]">Set</span>
+                        <span className="truncate font-medium text-[#D8CFC2]">
+                          {getSetGroupName(setItem)}
+                        </span>
                       </div>
                     )}
 

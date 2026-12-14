@@ -112,6 +112,7 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
 };
 
 interface StoreData {
+  seedVersion?: number;
   campaignAdmin: AdminCredential | null;
   campaigns: StoredCampaign[];
   sets: StoredMenuSet[];
@@ -232,6 +233,7 @@ function resolveSiteSettings(partial?: Partial<SiteSettings>): SiteSettings {
 
 function createDefaultStoreData(): StoreData {
   return {
+    seedVersion: 2,
     campaignAdmin: null,
     campaigns: DEFAULT_CAMPAIGNS.map((c) => ({ ...c })),
     sets: DEFAULT_SETS.map((s) => ({ ...s })),
@@ -247,7 +249,8 @@ function readStore(): StoreData {
     }
     const raw = fs.readFileSync(STORE_PATH, 'utf8');
     const parsed = JSON.parse(raw) as Partial<StoreData>;
-    return {
+    const store: StoreData = {
+      seedVersion: parsed.seedVersion ?? 1,
       campaignAdmin: parsed.campaignAdmin ?? null,
       campaigns: Array.isArray(parsed.campaigns) ? parsed.campaigns : DEFAULT_CAMPAIGNS.map((c) => ({ ...c })),
       sets: Array.isArray(parsed.sets) ? parsed.sets : DEFAULT_SETS.map((s) => ({ ...s })),
@@ -256,6 +259,28 @@ function readStore(): StoreData {
         : DEFAULT_MENU_ITEMS.map((m) => ({ ...m })),
       settings: resolveSiteSettings(parsed.settings),
     };
+
+    if ((store.seedVersion ?? 1) < 2) {
+      const existingIds = new Set(store.sets.map((s) => s.id));
+      store.sets = store.sets.map((s) => {
+        if (s.id.startsWith('set_aga_aile_') && s.name.startsWith('Ailə seti — ')) {
+          return { ...s, name: s.name.replace(/^Ailə seti — /, ''), subtitle: s.subtitle || 'Ailə seti' };
+        }
+        if (s.id.startsWith('set_aga_dost_') && s.name.startsWith('Dostlar seti — ')) {
+          return { ...s, name: s.name.replace(/^Dostlar seti — /, ''), subtitle: s.subtitle || 'Dostlar seti' };
+        }
+        return s;
+      });
+      for (const defSet of DEFAULT_SETS) {
+        if (!existingIds.has(defSet.id)) {
+          store.sets.push({ ...defSet });
+        }
+      }
+      store.seedVersion = 2;
+      writeStore(store);
+    }
+
+    return store;
   } catch {
     return createDefaultStoreData();
   }
@@ -338,7 +363,8 @@ function sanitizeImageUrl(raw: unknown): string | undefined {
   if (
     trimmed.startsWith('/uploads/') ||
     trimmed.startsWith('/src/assets/') ||
-    trimmed.startsWith('/assets/')
+    trimmed.startsWith('/assets/') ||
+    /^fsmedia:\/\/[a-zA-Z0-9_-]{1,128}$/.test(trimmed)
   ) {
     return trimmed;
   }

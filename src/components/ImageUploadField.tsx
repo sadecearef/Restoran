@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ImagePlus, RefreshCw, Sparkles, Trash2, UploadCloud } from 'lucide-react';
 import { fitImageWithAi, ImageSlotType, uploadFittedImage } from '../lib/aiImageFit';
+import { useResolvedImageSrc } from '../lib/mediaStore';
 
 interface ImageUploadFieldProps {
   label: string;
@@ -8,6 +9,7 @@ interface ImageUploadFieldProps {
   value: string;
   onChange: (nextUrl: string) => void;
   getAuthToken: () => Promise<string | null>;
+  uploadImage?: (dataUrl: string) => Promise<string>;
   onError: (msg: string) => void;
 }
 
@@ -97,11 +99,13 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
   value,
   onChange,
   getAuthToken,
+  uploadImage,
   onError,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [statusPhase, setStatusPhase] = useState<'idle' | 'ai' | 'upload'>('idle');
   const [aiNote, setAiNote] = useState<string | null>(null);
+  const resolvedPreviewUrl = useResolvedImageSrc(value);
 
   const busy = statusPhase !== 'idle';
 
@@ -123,16 +127,18 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
     setStatusPhase('ai');
     try {
       const token = await getAuthToken();
-      if (!token) {
+      if (!token && !uploadImage) {
         onError('Şəkil yükləmək üçün əvvəlcə giriş edin.');
         return;
       }
 
       const rawDataUrl = await readAndNormalizeImage(file);
-      const fitted = await fitImageWithAi({ dataUrl: rawDataUrl }, slotType, token);
+      const fitted = await fitImageWithAi({ dataUrl: rawDataUrl }, slotType, token || '');
 
       setStatusPhase('upload');
-      const uploadedUrl = await uploadFittedImage(fitted.fittedDataUrl, token);
+      const uploadedUrl = uploadImage
+        ? await uploadImage(fitted.fittedDataUrl)
+        : await uploadFittedImage(fitted.fittedDataUrl, token || '');
       onChange(uploadedUrl);
       setAiNote(fitted.summaryAz);
     } catch (err) {
@@ -148,14 +154,16 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
     setStatusPhase('ai');
     try {
       const token = await getAuthToken();
-      if (!token) {
+      if (!token && !uploadImage) {
         onError('Düzəliş etmək üçün əvvəlcə giriş edin.');
         return;
       }
 
-      const fitted = await fitImageWithAi({ existingUrl: value }, slotType, token);
+      const fitted = await fitImageWithAi({ existingUrl: value }, slotType, token || '');
       setStatusPhase('upload');
-      const uploadedUrl = await uploadFittedImage(fitted.fittedDataUrl, token);
+      const uploadedUrl = uploadImage
+        ? await uploadImage(fitted.fittedDataUrl)
+        : await uploadFittedImage(fitted.fittedDataUrl, token || '');
       onChange(uploadedUrl);
       setAiNote(fitted.summaryAz);
     } catch (err) {
@@ -188,7 +196,11 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
       {value ? (
         <div className="space-y-1.5 rounded-xl border border-[#D4AF66]/25 bg-[#0E0C0A] p-2">
           <div className="flex items-center gap-2.5">
-            <img src={value} alt={label} className={previewClass} />
+            {resolvedPreviewUrl ? (
+              <img src={resolvedPreviewUrl} alt={label} className={previewClass} />
+            ) : (
+              <div className="w-20 aspect-[4/3] shrink-0 rounded-lg border border-[#D4AF66]/25 bg-[#171410] animate-pulse" />
+            )}
             <div className="flex flex-1 flex-wrap items-center gap-1.5">
               <button
                 type="button"

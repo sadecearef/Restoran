@@ -8,5 +8,4 @@ export const MENU_CATEGORIES: CategoryMeta[] = [
   { id: 'ana-yemekler', label: 'Ana yeməklər' },
   { id: 'qarnirler', label: 'Qarnirlər' },
   { id: 'serin-ickiler', label: 'Sərin içkilər' },
-  { id: 'setler', label: 'Setlər' },
 ];

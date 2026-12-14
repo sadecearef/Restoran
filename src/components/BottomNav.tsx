@@ -1,5 +1,5 @@
 import React from 'react';
-import { ClipboardList, Home, LayoutGrid, Tag } from 'lucide-react';
+import { ClipboardList, Flame, Home, Layers, LayoutGrid } from 'lucide-react';
 import { MainTab } from '../types';
 
 interface BottomNavProps {
@@ -14,10 +14,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   ordersBadge = 0,
 }) => {
   const tabs: { id: MainTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'home', label: 'Əsas səhifə', Icon: Home },
+    { id: 'home', label: 'Əsas', Icon: Home },
+    { id: 'offers', label: 'Kampaniya', Icon: Flame },
+    { id: 'sets', label: 'Setlər', Icon: Layers },
     { id: 'menu', label: 'Menyu', Icon: LayoutGrid },
-    { id: 'offers', label: 'Təkliflər', Icon: Tag },
-    { id: 'orders', label: 'Sifarişlər', Icon: ClipboardList },
+    { id: 'orders', label: 'Sifariş', Icon: ClipboardList },
   ];
 
   return (
@@ -29,7 +30,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#F2D68B]/45 to-transparent"
       />
-      <div className="mx-auto grid h-15 max-w-[460px] grid-cols-4 items-center px-1">
+      <div className="mx-auto grid h-15 max-w-[460px] grid-cols-5 items-center px-1">
         {tabs.map(({ id, label, Icon }) => {
           const isActive = activeTab === id;
           return (
@@ -78,7 +79,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               {isActive && (
                 <span
                   aria-hidden="true"
-                  className="absolute bottom-0 z-10 h-[2.5px] w-12 rounded-full bg-gradient-to-r from-transparent via-[#F5DC97] to-transparent shadow-[0_0_14px_rgba(245,220,151,0.95)]"
+                  className="absolute bottom-0 z-10 h-[2.5px] w-10 rounded-full bg-gradient-to-r from-transparent via-[#F5DC97] to-transparent shadow-[0_0_14px_rgba(245,220,151,0.95)]"
                 />
               )}
             </button>

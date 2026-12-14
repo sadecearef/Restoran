@@ -80,7 +80,7 @@ export interface PlacedOrder {
   createdAtText: string;
 }
 
-export type MainTab = 'home' | 'menu' | 'offers' | 'orders' | 'account';
+export type MainTab = 'home' | 'menu' | 'sets' | 'offers' | 'orders' | 'account';
 
 export interface SiteSettings {
   brandTitle: string;

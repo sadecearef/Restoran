@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useResolvedImageSrc } from '../lib/mediaStore';
 import { MenuItem } from '../types';
 
 interface DishVisualProps {
@@ -87,7 +88,10 @@ function isSafeImageSrc(src?: string): boolean {
   if (
     trimmed.startsWith('/uploads/') ||
     trimmed.startsWith('/src/assets/') ||
-    trimmed.startsWith('/assets/')
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('data:image/webp;base64,') ||
+    trimmed.startsWith('data:image/jpeg;base64,') ||
+    trimmed.startsWith('data:image/png;base64,')
   ) {
     return true;
   }
@@ -100,6 +104,7 @@ function isSafeImageSrc(src?: string): boolean {
 }
 
 export const DishVisual: React.FC<DishVisualProps> = ({ item, className = '' }) => {
+  const resolvedSrc = useResolvedImageSrc(item.image);
   const [failed, setFailed] = useState(false);
   const [useCover, setUseCover] = useState(true);
   const boxRef = React.useRef<HTMLDivElement | null>(null);
@@ -107,7 +112,7 @@ export const DishVisual: React.FC<DishVisualProps> = ({ item, className = '' }) 
   useEffect(() => {
     setFailed(false);
     setUseCover(true);
-  }, [item.image]);
+  }, [resolvedSrc]);
 
   const handleImgLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
@@ -121,13 +126,13 @@ export const DishVisual: React.FC<DishVisualProps> = ({ item, className = '' }) 
     setUseCover(mismatch <= 1.38);
   };
 
-  if (isSafeImageSrc(item.image) && !failed) {
+  if (isSafeImageSrc(resolvedSrc) && !failed) {
     return (
       <div ref={boxRef} className={`relative overflow-hidden bg-[#14110D] ${className}`}>
         {!useCover && (
           <>
             <img
-              src={item.image}
+              src={resolvedSrc}
               alt=""
               aria-hidden="true"
               referrerPolicy="no-referrer"
@@ -140,7 +145,7 @@ export const DishVisual: React.FC<DishVisualProps> = ({ item, className = '' }) 
           </>
         )}
         <img
-          src={item.image}
+          src={resolvedSrc}
           alt={item.name}
           referrerPolicy="no-referrer"
           loading="lazy"

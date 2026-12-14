@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, User } from 'firebase/auth';
-import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { getRedirectResult, onAuthStateChanged, User } from 'firebase/auth';
+import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { Check } from 'lucide-react';
+import {
+  DEFAULT_CAMPAIGNS,
+  DEFAULT_MENU_ITEMS,
+  DEFAULT_SETS,
+} from './lib/defaultStorefront';
 import {
   auth,
   db,
@@ -28,6 +33,7 @@ import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { TopBar } from './components/TopBar';
 import { ShowcaseView } from './components/ShowcaseView';
 import { MenuView } from './components/MenuView';
+import { SetsView } from './components/SetsView';
 import { OffersView } from './components/OffersView';
 import { OrdersView } from './components/OrdersView';
 import { AccountAdminView } from './components/AccountAdminView';
@@ -38,6 +44,25 @@ import { FlyToCartLayer, FlyingCartOrb } from './components/FlyToCartLayer';
 
 const CART_STORAGE_KEY = 'rwm_cart_v2';
 const ORDERS_STORAGE_KEY = 'rwm_orders_v2';
+
+function mergeStoreAndFirestore<T extends { id: string }>(
+  baseItems: T[],
+  firestoreItems: T[],
+  deletedIds: Set<string>
+): T[] {
+  const baseIds = new Set(baseItems.map((item) => item.id));
+  const fsById = new Map(firestoreItems.map((item) => [item.id, item]));
+
+  const customFromFirestore = firestoreItems.filter(
+    (item) => !baseIds.has(item.id) && !deletedIds.has(item.id)
+  );
+
+  const mergedBase = baseItems
+    .filter((item) => !deletedIds.has(item.id))
+    .map((item) => fsById.get(item.id) ?? item);
+
+  return [...customFromFirestore, ...mergedBase];
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
@@ -50,20 +75,26 @@ export default function App() {
   const homeSearchRef = useRef<HTMLInputElement | null>(null);
   const cartButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  // Google Auth for Menu Admin
+  // Google Auth for Founder Panel
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
 
-  // In-memory Bearer session for Campaign & Set Admin
+  // In-memory Bearer session for Admin Panel
   const [campaignToken, setCampaignToken] = useState<string | null>(null);
   const [campaignUsername, setCampaignUsername] = useState<string | null>(null);
 
-  // Storefront Data: Firestore menu dishes + Server menu dishes, campaigns, sets & settings
+  // Firestore permanent storefront state
   const [firestoreDishes, setFirestoreDishes] = useState<MenuItem[]>([]);
-  const [storeDishes, setStoreDishes] = useState<MenuItem[]>([]);
-  const [sets, setSets] = useState<MenuItem[]>([]);
-  const [campaigns, setCampaigns] = useState<CampaignSlide[]>([]);
-  const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
+  const [firestoreSets, setFirestoreSets] = useState<MenuItem[]>([]);
+  const [firestoreCampaigns, setFirestoreCampaigns] = useState<CampaignSlide[]>([]);
+  const [firestoreSettings, setFirestoreSettings] = useState<Partial<SiteSettings> | null>(null);
+  const [deletedCatalogIds, setDeletedCatalogIds] = useState<Set<string>>(() => new Set());
+
+  // Server storefront state (with built-in bundled defaults for instant render)
+  const [storeDishes, setStoreDishes] = useState<MenuItem[]>(DEFAULT_MENU_ITEMS);
+  const [storeSets, setStoreSets] = useState<MenuItem[]>(DEFAULT_SETS);
+  const [storeCampaigns, setStoreCampaigns] = useState<CampaignSlide[]>(DEFAULT_CAMPAIGNS);
+  const [storeSettings, setStoreSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
 
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
@@ -92,6 +123,15 @@ export default function App() {
       setUser(firebaseUser);
       setAuthReady(true);
     });
+    void getRedirectResult(auth)
+      .then((result) => {
+        if (result?.user) {
+          setToastMessage('Google hesabı ilə daxil oldunuz');
+        }
+      })
+      .catch(() => {
+        // Ignore stale redirect errors on unrelated loads
+      });
     return unsubscribe;
   }, []);
 
@@ -105,11 +145,11 @@ export default function App() {
         menuItems?: MenuItem[];
         settings?: Partial<SiteSettings>;
       };
-      setCampaigns(Array.isArray(data.campaigns) ? data.campaigns : []);
-      setSets(Array.isArray(data.sets) ? data.sets : []);
-      setStoreDishes(Array.isArray(data.menuItems) ? data.menuItems : []);
+      if (Array.isArray(data.campaigns)) setStoreCampaigns(data.campaigns);
+      if (Array.isArray(data.sets)) setStoreSets(data.sets);
+      if (Array.isArray(data.menuItems)) setStoreDishes(data.menuItems);
       if (data.settings) {
-        setSiteSettings({ ...DEFAULT_SITE_SETTINGS, ...data.settings });
+        setStoreSettings({ ...DEFAULT_SITE_SETTINGS, ...data.settings });
       }
     } catch {
       // Ignore transient network errors
@@ -120,9 +160,9 @@ export default function App() {
     void refreshStorefront();
   }, [refreshStorefront]);
 
-  // Subscribe to public menu_items in Firestore (Menu Admin dishes)
+  // Subscribe to permanent Firestore menu_items
   useEffect(() => {
-    const q = query(collection(db, 'menu_items'), orderBy('createdAt', 'desc'), limit(50));
+    const q = query(collection(db, 'menu_items'), orderBy('createdAt', 'desc'), limit(120));
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
@@ -153,9 +193,159 @@ export default function App() {
     return unsubscribe;
   }, []);
 
+  // Subscribe to permanent Firestore sets
+  useEffect(() => {
+    const q = query(collection(db, 'sets'), orderBy('createdAt', 'desc'), limit(120));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const loaded: MenuItem[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: String(data.name ?? ''),
+            subtitle: data.subtitle ? String(data.subtitle) : undefined,
+            description: String(data.description ?? ''),
+            price: Number(data.price ?? 0),
+            originalPrice:
+              typeof data.originalPrice === 'number' ? data.originalPrice : undefined,
+            category: 'setler',
+            image: data.image ? String(data.image) : undefined,
+            tag: data.tag ? String(data.tag) : undefined,
+            badgeType: data.badgeType,
+            isSet: true,
+            isPopular: Boolean(data.isPopular),
+          };
+        });
+        setFirestoreSets(loaded);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'sets');
+      }
+    );
+    return unsubscribe;
+  }, []);
+
+  // Subscribe to permanent Firestore campaigns
+  useEffect(() => {
+    const q = query(collection(db, 'campaigns'), orderBy('createdAt', 'desc'), limit(60));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const loaded: CampaignSlide[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            kicker: data.kicker ? String(data.kicker) : undefined,
+            title: String(data.title ?? ''),
+            highlightTop: data.highlightTop ? String(data.highlightTop) : undefined,
+            highlightValue: String(data.highlightValue ?? ''),
+            highlightSuffix: data.highlightSuffix ? String(data.highlightSuffix) : undefined,
+            ctaLabel: String(data.ctaLabel ?? 'İndi sifariş et'),
+            image: data.image ? String(data.image) : undefined,
+            linkedItemId: data.linkedItemId ? String(data.linkedItemId) : undefined,
+          };
+        });
+        setFirestoreCampaigns(loaded);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'campaigns');
+      }
+    );
+    return unsubscribe;
+  }, []);
+
+  // Subscribe to permanent Firestore site_settings/main
+  useEffect(() => {
+    const ref = doc(db, 'site_settings', 'main');
+    const unsubscribe = onSnapshot(
+      ref,
+      (snap) => {
+        if (!snap.exists()) {
+          setFirestoreSettings(null);
+          return;
+        }
+        const d = snap.data();
+        setFirestoreSettings({
+          brandTitle: typeof d.brandTitle === 'string' ? d.brandTitle : DEFAULT_SITE_SETTINGS.brandTitle,
+          brandSubtitle:
+            typeof d.brandSubtitle === 'string' ? d.brandSubtitle : DEFAULT_SITE_SETTINGS.brandSubtitle,
+          whatsappNumber:
+            typeof d.whatsappNumber === 'string'
+              ? d.whatsappNumber
+              : DEFAULT_SITE_SETTINGS.whatsappNumber,
+          adEnabled: typeof d.adEnabled === 'boolean' ? d.adEnabled : DEFAULT_SITE_SETTINGS.adEnabled,
+          adBrand: typeof d.adBrand === 'string' ? d.adBrand : '',
+          adSubBrand: typeof d.adSubBrand === 'string' ? d.adSubBrand : '',
+          adBadge: typeof d.adBadge === 'string' ? d.adBadge : '',
+          adSubtitle: typeof d.adSubtitle === 'string' ? d.adSubtitle : '',
+          adCtaLabel: typeof d.adCtaLabel === 'string' ? d.adCtaLabel : '',
+          adUrl: typeof d.adUrl === 'string' ? d.adUrl : DEFAULT_SITE_SETTINGS.adUrl,
+          searchPlaceholder:
+            typeof d.searchPlaceholder === 'string'
+              ? d.searchPlaceholder
+              : DEFAULT_SITE_SETTINGS.searchPlaceholder,
+          campaignsTitle:
+            typeof d.campaignsTitle === 'string'
+              ? d.campaignsTitle
+              : DEFAULT_SITE_SETTINGS.campaignsTitle,
+          popularSetsTitle:
+            typeof d.popularSetsTitle === 'string'
+              ? d.popularSetsTitle
+              : DEFAULT_SITE_SETTINGS.popularSetsTitle,
+        });
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'site_settings/main');
+      }
+    );
+    return unsubscribe;
+  }, []);
+
+  // Subscribe to permanent Firestore catalog_state/main (tombstones for deleted seeded items)
+  useEffect(() => {
+    const ref = doc(db, 'catalog_state', 'main');
+    const unsubscribe = onSnapshot(
+      ref,
+      (snap) => {
+        if (!snap.exists()) {
+          setDeletedCatalogIds(new Set());
+          return;
+        }
+        const ids = snap.data().deletedIds;
+        if (Array.isArray(ids)) {
+          setDeletedCatalogIds(new Set(ids.filter((x): x is string => typeof x === 'string')));
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'catalog_state/main');
+      }
+    );
+    return unsubscribe;
+  }, []);
+
   const menuDishes = useMemo(
-    () => [...firestoreDishes, ...storeDishes],
-    [firestoreDishes, storeDishes]
+    () => mergeStoreAndFirestore(storeDishes, firestoreDishes, deletedCatalogIds),
+    [storeDishes, firestoreDishes, deletedCatalogIds]
+  );
+
+  const sets = useMemo(
+    () => mergeStoreAndFirestore(storeSets, firestoreSets, deletedCatalogIds),
+    [storeSets, firestoreSets, deletedCatalogIds]
+  );
+
+  const campaigns = useMemo(
+    () => mergeStoreAndFirestore(storeCampaigns, firestoreCampaigns, deletedCatalogIds),
+    [storeCampaigns, firestoreCampaigns, deletedCatalogIds]
+  );
+
+  const siteSettings = useMemo<SiteSettings>(
+    () => ({
+      ...DEFAULT_SITE_SETTINGS,
+      ...storeSettings,
+      ...(firestoreSettings ?? {}),
+    }),
+    [storeSettings, firestoreSettings]
   );
 
   const allMenuItems = useMemo(() => [...sets, ...menuDishes], [sets, menuDishes]);
@@ -323,10 +513,15 @@ export default function App() {
             }}
             onOpenMenuCategory={(cat) => {
               playTapSound();
-              setMenuCategory(cat);
-              setActiveTab('menu');
+              if (cat === 'setler') {
+                setActiveTab('sets');
+              } else {
+                setMenuCategory(cat);
+                setActiveTab('menu');
+              }
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+            onOpenSets={() => handleSelectTab('sets')}
             onOpenOffers={() => handleSelectTab('offers')}
             onOpenAdmin={() => handleSelectTab('account')}
           />
@@ -334,8 +529,9 @@ export default function App() {
 
         {activeTab === 'menu' && (
           <MenuView
-            menuItems={allMenuItems}
+            menuItems={menuDishes}
             campaignsCount={campaigns.length}
+            setsCount={sets.length}
             isAdmin={isMenuAdmin}
             initialCategory={menuCategory}
             onAddToCart={(item, qty, sourceEl) =>
@@ -352,6 +548,32 @@ export default function App() {
               setIsCartOpen(true);
             }}
             onOpenOffers={() => handleSelectTab('offers')}
+            onOpenSets={() => handleSelectTab('sets')}
+            onOpenAdmin={() => handleSelectTab('account')}
+          />
+        )}
+
+        {activeTab === 'sets' && (
+          <SetsView
+            sets={sets}
+            campaignsCount={campaigns.length}
+            menusCount={menuDishes.length}
+            isAdmin={isMenuAdmin || isCampaignAdmin}
+            onAddToCart={(item, qty, sourceEl) =>
+              handleAddToCart(item, qty, undefined, sourceEl)
+            }
+            onSelectDish={(item) => {
+              playTapSound();
+              setSelectedDish(item);
+            }}
+            cartCount={cartCount}
+            cartTotal={cartTotal}
+            onOpenCart={() => {
+              playTapSound();
+              setIsCartOpen(true);
+            }}
+            onOpenCampaigns={() => handleSelectTab('offers')}
+            onOpenMenus={() => handleSelectTab('menu')}
             onOpenAdmin={() => handleSelectTab('account')}
           />
         )}
@@ -360,6 +582,14 @@ export default function App() {
           <OffersView
             campaigns={campaigns}
             menuItems={allMenuItems}
+            setsCount={sets.length}
+            menusCount={menuDishes.length}
+            cartCount={cartCount}
+            cartTotal={cartTotal}
+            onOpenCart={() => {
+              playTapSound();
+              setIsCartOpen(true);
+            }}
             onSelectDish={(item) => {
               playTapSound();
               setSelectedDish(item);
@@ -367,12 +597,8 @@ export default function App() {
             onAddToCart={(item, qty, sourceEl) =>
               handleAddToCart(item, qty, undefined, sourceEl)
             }
-            onOpenMenuCategory={(cat) => {
-              playTapSound();
-              setMenuCategory(cat);
-              setActiveTab('menu');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
+            onOpenSets={() => handleSelectTab('sets')}
+            onOpenMenus={() => handleSelectTab('menu')}
           />
         )}
 

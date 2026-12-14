@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { User, signInWithPopup, signOut } from 'firebase/auth';
+import { User, signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth';
 import {
   addDoc,
+  arrayUnion,
   collection,
   deleteDoc,
   deleteField,
   doc,
+  getDoc,
   serverTimestamp,
+  setDoc,
   updateDoc,
 } from 'firebase/firestore';
 import {
@@ -25,6 +28,7 @@ import {
 } from 'lucide-react';
 import { fitImageWithAi, isImageAspect4By3, uploadFittedImage } from '../lib/aiImageFit';
 import { MENU_CATEGORIES } from '../lib/categories';
+import { DEFAULT_CAMPAIGNS, DEFAULT_MENU_ITEMS, DEFAULT_SETS } from '../lib/defaultStorefront';
 import {
   auth,
   db,
@@ -33,9 +37,92 @@ import {
   isVerifiedAdmin,
   OperationType,
 } from '../lib/firebase';
+import { uploadPermanentImageToFirestore, useResolvedImageSrc } from '../lib/mediaStore';
 import { DEFAULT_SITE_SETTINGS } from '../lib/siteSettings';
+import { PRESET_SET_GROUPS } from '../lib/setGroups';
 import { CampaignSlide, MenuCategoryId, MenuItem, SiteSettings } from '../types';
 import { ImageUploadField } from './ImageUploadField';
+
+const CloudThumb: React.FC<{ src: string; alt: string; className: string }> = ({
+  src,
+  alt,
+  className,
+}) => {
+  const resolved = useResolvedImageSrc(src);
+  if (!resolved) {
+    return <div className={`${className} bg-[#0E0C0A] animate-pulse`} aria-hidden="true" />;
+  }
+  return <img src={resolved} alt={alt} className={className} />;
+};
+
+async function upsertCollectionDoc(
+  colName: 'menu_items' | 'sets' | 'campaigns' | 'site_settings',
+  docId: string,
+  createPayload: Record<string, unknown>,
+  updatePayload: Record<string, unknown>
+): Promise<void> {
+  const ref = doc(db, colName, docId);
+  let exists = false;
+  try {
+    const snap = await getDoc(ref);
+    exists = snap.exists();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `${colName}/${docId}`);
+  }
+
+  try {
+    if (!exists) {
+      await setDoc(ref, {
+        ...createPayload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        ...updatePayload,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      exists ? OperationType.UPDATE : OperationType.CREATE,
+      `${colName}/${docId}`
+    );
+  }
+}
+
+async function markCatalogIdDeleted(id: string): Promise<void> {
+  const ref = doc(db, 'catalog_state', 'main');
+  let exists = false;
+  try {
+    const snap = await getDoc(ref);
+    exists = snap.exists();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, 'catalog_state/main');
+  }
+
+  try {
+    if (!exists) {
+      await setDoc(ref, {
+        deletedIds: [id],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        deletedIds: arrayUnion(id),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      exists ? OperationType.UPDATE : OperationType.CREATE,
+      'catalog_state/main'
+    );
+  }
+}
 
 interface AccountAdminViewProps {
   user: User | null;
@@ -164,6 +251,21 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
   }, []);
 
   // --- QURUCU PANELİ (MENU ADMIN) ---
+  const formatGoogleAuthError = (err: unknown): string => {
+    const code = (err as { code?: string })?.code ?? '';
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    if (code === 'auth/unauthorized-domain') {
+      return `Bu domen ("${host}") Firebase Console -> Authentication -> Settings -> Authorized domains siyahısına əlavə edilməyib.`;
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return 'Giriş pəncərəsi bağlandı. Yenidən cəhd edin.';
+    }
+    if (code === 'auth/popup-blocked') {
+      return 'Brauzer pəncərəni blokladı. Aşağıdakı yönləndirmə düyməsi ilə daxil olun.';
+    }
+    return err instanceof Error ? err.message : 'Giriş zamanı xəta baş verdi.';
+  };
+
   const handleGoogleSignIn = async () => {
     setAuthError(null);
     setAuthBusy(true);
@@ -171,8 +273,32 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
       await signInWithPopup(auth, googleProvider);
       onToast('Google hesabı ilə daxil oldunuz');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Giriş zamanı xəta baş verdi.');
+      const code = (err as { code?: string })?.code ?? '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          setAuthError(formatGoogleAuthError(redirectErr));
+          return;
+        }
+      }
+      setAuthError(formatGoogleAuthError(err));
     } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleGoogleRedirectSignIn = async () => {
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      setAuthError(formatGoogleAuthError(err));
       setAuthBusy(false);
     }
   };
@@ -238,89 +364,82 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
             : '';
 
     try {
-      if (editingDishId && editingDishId.startsWith('dish_')) {
-        if (!user) return;
-        const idToken = await user.getIdToken();
-        const res = await fetch(`/api/founder/menu/${editingDishId}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            name: dishName.trim().slice(0, 80),
-            subtitle: trimmedSub,
-            description: trimmedDesc,
-            price: Number(numericPrice.toFixed(2)),
-            originalPrice:
-              numericOrig && !Number.isNaN(numericOrig) && numericOrig > 0
-                ? Number(numericOrig.toFixed(2))
-                : undefined,
-            category: dishCategory,
-            image: trimmedImg,
-            tag: defaultTag || undefined,
-            badgeType: dishBadge !== 'none' ? dishBadge : undefined,
-          }),
-        });
-        if (!res.ok) {
-          const err = (await res.json()) as { error?: string };
-          onToast(err.error || 'Məhsul yenilənmədi');
-          return;
-        }
-        await onRefreshStorefront();
-        onToast('Menyu məhsulu yeniləndi');
-      } else if (editingDishId) {
-        await updateDoc(doc(db, 'menu_items', editingDishId), {
-          name: dishName.trim().slice(0, 80),
-          price: Number(numericPrice.toFixed(2)),
+      const cleanName = dishName.trim().slice(0, 80);
+      const cleanPrice = Number(numericPrice.toFixed(2));
+      const cleanOrig =
+        numericOrig && !Number.isNaN(numericOrig) && numericOrig > 0
+          ? Number(numericOrig.toFixed(2))
+          : undefined;
+
+      const createPayload: Record<string, unknown> = {
+        name: cleanName,
+        price: cleanPrice,
+        category: dishCategory,
+        isSet: false,
+        isPopular: false,
+      };
+      if (trimmedSub) createPayload.subtitle = trimmedSub;
+      if (trimmedDesc) createPayload.description = trimmedDesc;
+      if (cleanOrig !== undefined) createPayload.originalPrice = cleanOrig;
+      if (trimmedImg) createPayload.image = trimmedImg;
+      if (defaultTag) createPayload.tag = defaultTag;
+      if (dishBadge !== 'none') createPayload.badgeType = dishBadge;
+
+      if (editingDishId) {
+        const updatePayload: Record<string, unknown> = {
+          name: cleanName,
+          price: cleanPrice,
           category: dishCategory,
           isSet: false,
           isPopular: false,
-          updatedAt: serverTimestamp(),
           subtitle: trimmedSub ? trimmedSub : deleteField(),
           description: trimmedDesc ? trimmedDesc : deleteField(),
-          originalPrice:
-            numericOrig && !Number.isNaN(numericOrig) && numericOrig > 0
-              ? Number(numericOrig.toFixed(2))
-              : deleteField(),
+          originalPrice: cleanOrig !== undefined ? cleanOrig : deleteField(),
           image: trimmedImg ? trimmedImg : deleteField(),
           tag: defaultTag ? defaultTag : deleteField(),
           badgeType: dishBadge !== 'none' ? dishBadge : deleteField(),
-        });
+        };
+
+        await upsertCollectionDoc('menu_items', editingDishId, createPayload, updatePayload);
+
+        if (editingDishId.startsWith('dish_') && user) {
+          void user.getIdToken().then((idToken) =>
+            fetch(`/api/founder/menu/${editingDishId}`, {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({
+                name: cleanName,
+                subtitle: trimmedSub,
+                description: trimmedDesc,
+                price: cleanPrice,
+                originalPrice: cleanOrig,
+                category: dishCategory,
+                image: trimmedImg,
+                tag: defaultTag || undefined,
+                badgeType: dishBadge !== 'none' ? dishBadge : undefined,
+              }),
+            }).catch(() => {})
+          );
+        }
         onToast('Menyu məhsulu yeniləndi');
       } else {
-        const createPayload: Record<string, unknown> = {
-          name: dishName.trim().slice(0, 80),
-          price: Number(numericPrice.toFixed(2)),
-          category: dishCategory,
-          isSet: false,
-          isPopular: false,
+        await addDoc(collection(db, 'menu_items'), {
+          ...createPayload,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        };
-        if (trimmedSub) createPayload.subtitle = trimmedSub;
-        if (trimmedDesc) createPayload.description = trimmedDesc;
-        if (numericOrig && !Number.isNaN(numericOrig) && numericOrig > 0) {
-          createPayload.originalPrice = Number(numericOrig.toFixed(2));
-        }
-        if (trimmedImg) createPayload.image = trimmedImg;
-        if (defaultTag) createPayload.tag = defaultTag;
-        if (dishBadge !== 'none') createPayload.badgeType = dishBadge;
-
-        await addDoc(collection(db, 'menu_items'), createPayload);
+        });
         onToast('Yeni menyu məhsulu əlavə olundu');
       }
       resetDishForm();
     } catch (err) {
-      if (editingDishId && editingDishId.startsWith('dish_')) {
-        onToast('Serverlə əlaqə xətası');
-      } else {
-        handleFirestoreError(
-          err,
-          editingDishId ? OperationType.UPDATE : OperationType.CREATE,
-          'menu_items'
-        );
-      }
+      handleFirestoreError(
+        err,
+        editingDishId ? OperationType.UPDATE : OperationType.CREATE,
+        'menu_items'
+      );
     } finally {
       setSavingMenu(false);
     }
@@ -328,22 +447,19 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
 
   const handleDeleteDish = async (id: string) => {
     if (!isMenuAdmin) return;
-    if (id.startsWith('dish_')) {
-      if (!user) return;
-      const idToken = await user.getIdToken();
-      const res = await fetch(`/api/founder/menu/${id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-      if (res.ok) {
-        if (editingDishId === id) resetDishForm();
-        await onRefreshStorefront();
-        onToast('Məhsul silindi');
-      }
-      return;
-    }
     try {
       await deleteDoc(doc(db, 'menu_items', id));
+      if (id.startsWith('dish_') || DEFAULT_MENU_ITEMS.some((m) => m.id === id)) {
+        await markCatalogIdDeleted(id);
+        if (user) {
+          void user.getIdToken().then((idToken) =>
+            fetch(`/api/founder/menu/${id}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${idToken}` },
+            }).catch(() => {})
+          );
+        }
+      }
       if (editingDishId === id) resetDishForm();
       onToast('Məhsul silindi');
     } catch (err) {
@@ -364,6 +480,13 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: loginUser.trim(), password: loginPass }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+        setCampAuthError(
+          'Bu hostinqdə (statik saytda) Admin Paneli serveri aktiv deyil. Dəyişikliklər üçün Qurucu Panelindən (Google girişi) istifadə edin.'
+        );
+        return;
+      }
       const data = (await res.json()) as { token?: string; username?: string; error?: string };
       if (!res.ok || !data.token) {
         setCampAuthError(data.error || 'Giriş alınmadı.');
@@ -382,7 +505,7 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
   };
 
   const getStorefrontAuthToken = async (): Promise<string | null> => {
-    if (portalTab === 'menu' && isMenuAdmin && user) {
+    if (isMenuAdmin && user) {
       return user.getIdToken();
     }
     return campaignToken;
@@ -420,8 +543,6 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
 
   const handleSaveSet = async (e: React.FormEvent) => {
     e.preventDefault();
-    const token = await getStorefrontAuthToken();
-    if (!token) return;
     const numericPrice = Number.parseFloat(setPrice);
     const numericOrig = setOrigPrice.trim() ? Number.parseFloat(setOrigPrice) : undefined;
     if (!setName.trim() || Number.isNaN(numericPrice) || numericPrice <= 0) {
@@ -429,7 +550,15 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
       return;
     }
 
-    setSavingCampOrSet(true);
+    const cleanName = setName.trim().slice(0, 80);
+    const cleanSub = setSubtitle.trim().slice(0, 100);
+    const cleanDesc = setDesc.trim().slice(0, 300);
+    const cleanImg = setImage.trim().slice(0, 600);
+    const cleanPrice = Number(numericPrice.toFixed(2));
+    const cleanOrig =
+      numericOrig && !Number.isNaN(numericOrig) && numericOrig > 0
+        ? Number(numericOrig.toFixed(2))
+        : undefined;
     const tagVal =
       setBadge === 'bestseller'
         ? 'BestSeller'
@@ -439,7 +568,72 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
             ? 'Yeni'
             : undefined;
 
+    setSavingCampOrSet(true);
     try {
+      if (isMenuAdmin) {
+        const targetId =
+          editingSetId ||
+          `set_fs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+        const createPayload: Record<string, unknown> = {
+          name: cleanName,
+          price: cleanPrice,
+          category: 'setler',
+          isSet: true,
+          isPopular: setPopular,
+        };
+        if (cleanSub) createPayload.subtitle = cleanSub;
+        if (cleanDesc) createPayload.description = cleanDesc;
+        if (cleanOrig !== undefined) createPayload.originalPrice = cleanOrig;
+        if (cleanImg) createPayload.image = cleanImg;
+        if (tagVal) createPayload.tag = tagVal;
+        if (setBadge !== 'none') createPayload.badgeType = setBadge;
+
+        const updatePayload: Record<string, unknown> = {
+          name: cleanName,
+          price: cleanPrice,
+          category: 'setler',
+          isSet: true,
+          isPopular: setPopular,
+          subtitle: cleanSub ? cleanSub : deleteField(),
+          description: cleanDesc ? cleanDesc : deleteField(),
+          originalPrice: cleanOrig !== undefined ? cleanOrig : deleteField(),
+          image: cleanImg ? cleanImg : deleteField(),
+          tag: tagVal ? tagVal : deleteField(),
+          badgeType: setBadge !== 'none' ? setBadge : deleteField(),
+        };
+
+        await upsertCollectionDoc('sets', targetId, createPayload, updatePayload);
+
+        const token = await getStorefrontAuthToken();
+        if (token && editingSetId) {
+          void fetch(`/api/sets/${editingSetId}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              name: cleanName,
+              subtitle: cleanSub,
+              description: cleanDesc,
+              price: cleanPrice,
+              originalPrice: cleanOrig,
+              image: cleanImg,
+              tag: tagVal,
+              badgeType: setBadge !== 'none' ? setBadge : undefined,
+              isPopular: setPopular,
+            }),
+          }).catch(() => {});
+        }
+
+        resetSetForm();
+        onToast(editingSetId ? 'Set yeniləndi' : 'Yeni set əlavə olundu');
+        return;
+      }
+
+      const token = await getStorefrontAuthToken();
+      if (!token) return;
       const res = await fetch(editingSetId ? `/api/sets/${editingSetId}` : '/api/sets', {
         method: editingSetId ? 'PUT' : 'POST',
         headers: {
@@ -447,15 +641,12 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          name: setName.trim(),
-          subtitle: setSubtitle.trim(),
-          description: setDesc.trim(),
-          price: Number(numericPrice.toFixed(2)),
-          originalPrice:
-            numericOrig && !Number.isNaN(numericOrig) && numericOrig > 0
-              ? Number(numericOrig.toFixed(2))
-              : undefined,
-          image: setImage.trim(),
+          name: cleanName,
+          subtitle: cleanSub,
+          description: cleanDesc,
+          price: cleanPrice,
+          originalPrice: cleanOrig,
+          image: cleanImg,
           tag: tagVal,
           badgeType: setBadge !== 'none' ? setBadge : undefined,
           isPopular: setPopular,
@@ -484,6 +675,27 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
   };
 
   const handleDeleteSet = async (id: string) => {
+    if (isMenuAdmin) {
+      try {
+        await deleteDoc(doc(db, 'sets', id));
+        if (DEFAULT_SETS.some((s) => s.id === id) || !id.startsWith('set_fs_')) {
+          await markCatalogIdDeleted(id);
+        }
+        const token = await getStorefrontAuthToken();
+        if (token) {
+          void fetch(`/api/sets/${id}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` },
+          }).catch(() => {});
+        }
+        if (editingSetId === id) resetSetForm();
+        onToast('Set silindi');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `sets/${id}`);
+      }
+      return;
+    }
+
     const token = await getStorefrontAuthToken();
     if (!token) return;
     const res = await fetch(`/api/sets/${id}`, {
@@ -535,15 +747,79 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
 
   const handleSaveCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
-    const token = await getStorefrontAuthToken();
-    if (!token) return;
     if (!campTitle.trim() || !campHighlightValue.trim()) {
       onToast('Kampaniya başlığı və yeni qiymət vacibdir');
       return;
     }
 
+    const cleanKicker = campKicker.trim().slice(0, 80);
+    const cleanTitle = campTitle.trim().slice(0, 80);
+    const cleanHighlightTop = campHighlightTop.trim().slice(0, 80);
+    const cleanHighlightValue = campHighlightValue.trim().slice(0, 20);
+    const cleanHighlightSuffix = campHighlightSuffix.trim().slice(0, 40);
+    const cleanCtaLabel = (campCtaLabel.trim() || 'İndi sifariş et').slice(0, 40);
+    const cleanImage = campImage.trim().slice(0, 600);
+    const cleanLinked = campLinkedItemId.trim().slice(0, 128);
+
     setSavingCampOrSet(true);
     try {
+      if (isMenuAdmin) {
+        const targetId =
+          editingCampId ||
+          `camp_fs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+        const createPayload: Record<string, unknown> = {
+          title: cleanTitle,
+          highlightValue: cleanHighlightValue,
+          ctaLabel: cleanCtaLabel,
+        };
+        if (cleanKicker) createPayload.kicker = cleanKicker;
+        if (cleanHighlightTop) createPayload.highlightTop = cleanHighlightTop;
+        if (cleanHighlightSuffix) createPayload.highlightSuffix = cleanHighlightSuffix;
+        if (cleanImage) createPayload.image = cleanImage;
+        if (cleanLinked) createPayload.linkedItemId = cleanLinked;
+
+        const updatePayload: Record<string, unknown> = {
+          title: cleanTitle,
+          highlightValue: cleanHighlightValue,
+          ctaLabel: cleanCtaLabel,
+          kicker: cleanKicker ? cleanKicker : deleteField(),
+          highlightTop: cleanHighlightTop ? cleanHighlightTop : deleteField(),
+          highlightSuffix: cleanHighlightSuffix ? cleanHighlightSuffix : deleteField(),
+          image: cleanImage ? cleanImage : deleteField(),
+          linkedItemId: cleanLinked ? cleanLinked : deleteField(),
+        };
+
+        await upsertCollectionDoc('campaigns', targetId, createPayload, updatePayload);
+
+        const token = await getStorefrontAuthToken();
+        if (token && editingCampId) {
+          void fetch(`/api/campaigns/${editingCampId}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              kicker: cleanKicker,
+              title: cleanTitle,
+              highlightTop: cleanHighlightTop,
+              highlightValue: cleanHighlightValue,
+              highlightSuffix: cleanHighlightSuffix,
+              ctaLabel: cleanCtaLabel,
+              image: cleanImage,
+              linkedItemId: cleanLinked,
+            }),
+          }).catch(() => {});
+        }
+
+        resetCampForm();
+        onToast(editingCampId ? 'Kampaniya yeniləndi' : 'Yeni kampaniya əlavə olundu');
+        return;
+      }
+
+      const token = await getStorefrontAuthToken();
+      if (!token) return;
       const res = await fetch(
         editingCampId ? `/api/campaigns/${editingCampId}` : '/api/campaigns',
         {
@@ -553,14 +829,14 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
-            kicker: campKicker.trim(),
-            title: campTitle.trim(),
-            highlightTop: campHighlightTop.trim(),
-            highlightValue: campHighlightValue.trim(),
-            highlightSuffix: campHighlightSuffix.trim(),
-            ctaLabel: campCtaLabel.trim() || 'İndi sifariş et',
-            image: campImage.trim(),
-            linkedItemId: campLinkedItemId.trim(),
+            kicker: cleanKicker,
+            title: cleanTitle,
+            highlightTop: cleanHighlightTop,
+            highlightValue: cleanHighlightValue,
+            highlightSuffix: cleanHighlightSuffix,
+            ctaLabel: cleanCtaLabel,
+            image: cleanImage,
+            linkedItemId: cleanLinked,
           }),
         }
       );
@@ -587,6 +863,27 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
   };
 
   const handleDeleteCamp = async (id: string) => {
+    if (isMenuAdmin) {
+      try {
+        await deleteDoc(doc(db, 'campaigns', id));
+        if (DEFAULT_CAMPAIGNS.some((c) => c.id === id) || !id.startsWith('camp_fs_')) {
+          await markCatalogIdDeleted(id);
+        }
+        const token = await getStorefrontAuthToken();
+        if (token) {
+          void fetch(`/api/campaigns/${id}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` },
+          }).catch(() => {});
+        }
+        if (editingCampId === id) resetCampForm();
+        onToast('Kampaniya silindi');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `campaigns/${id}`);
+      }
+      return;
+    }
+
     const token = await getStorefrontAuthToken();
     if (!token) return;
     const res = await fetch(`/api/campaigns/${id}`, {
@@ -626,33 +923,24 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
 
         setBatchMenuProgress(`AI düzəldir (${i + 1}/${candidates.length})...`);
         const fitted = await fitImageWithAi({ existingUrl: dish.image }, 'dish', idToken);
-        const newUrl = await uploadFittedImage(fitted.fittedDataUrl, idToken);
-        if (dish.id.startsWith('dish_')) {
-          await fetch(`/api/founder/menu/${dish.id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${idToken}`,
-            },
-            body: JSON.stringify({
-              name: dish.name,
-              subtitle: dish.subtitle ?? '',
-              description: dish.description,
-              price: dish.price,
-              originalPrice: dish.originalPrice,
-              category: dish.category,
-              image: newUrl,
-              tag: dish.tag,
-              badgeType: dish.badgeType,
-            }),
-          });
-        } else {
-          await updateDoc(doc(db, 'menu_items', dish.id), { image: newUrl });
-        }
+        const newUrl = await uploadPermanentImageToFirestore(fitted.fittedDataUrl);
+
+        const createPayload: Record<string, unknown> = {
+          name: dish.name.slice(0, 80),
+          price: Number(dish.price),
+          category: dish.category,
+          isSet: false,
+          isPopular: false,
+          image: newUrl,
+        };
+        if (dish.subtitle) createPayload.subtitle = dish.subtitle.slice(0, 100);
+        if (dish.description) createPayload.description = dish.description.slice(0, 300);
+        if (typeof dish.originalPrice === 'number') createPayload.originalPrice = dish.originalPrice;
+        if (dish.tag) createPayload.tag = dish.tag.slice(0, 30);
+        if (dish.badgeType) createPayload.badgeType = dish.badgeType;
+
+        await upsertCollectionDoc('menu_items', dish.id, createPayload, { image: newUrl });
         fixedCount += 1;
-      }
-      if (fixedCount > 0) {
-        await onRefreshStorefront();
       }
       onToast(
         fixedCount > 0
@@ -668,7 +956,8 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
 
   const handleBatchFixStorefrontImages = async () => {
     const token = await getStorefrontAuthToken();
-    if (!token || batchStoreProgress) return;
+    if (!token && !isMenuAdmin) return;
+    if (batchStoreProgress) return;
     const setTargets = sets.filter((s) => Boolean(s.image));
     const campTargets = campaigns.filter((c) => Boolean(c.image));
     const total = setTargets.length + campTargets.length;
@@ -688,27 +977,45 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
         if (already43) continue;
 
         setBatchStoreProgress(`AI düzəldir (${processed}/${total})...`);
-        const fitted = await fitImageWithAi({ existingUrl: s.image }, 'set', token);
-        const newUrl = await uploadFittedImage(fitted.fittedDataUrl, token);
-        const putRes = await fetch(`/api/sets/${s.id}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            name: s.name,
-            subtitle: s.subtitle ?? '',
-            description: s.description,
-            price: s.price,
-            originalPrice: s.originalPrice,
+        const fitted = await fitImageWithAi({ existingUrl: s.image }, 'set', token || '');
+        if (isMenuAdmin) {
+          const newUrl = await uploadPermanentImageToFirestore(fitted.fittedDataUrl);
+          const createPayload: Record<string, unknown> = {
+            name: s.name.slice(0, 80),
+            price: Number(s.price),
+            category: 'setler',
+            isSet: true,
+            isPopular: Boolean(s.isPopular),
             image: newUrl,
-            tag: s.tag,
-            badgeType: s.badgeType,
-            isPopular: s.isPopular,
-          }),
-        });
-        if (!putRes.ok) throw new Error('Set yenilənə bilmədi.');
+          };
+          if (s.subtitle) createPayload.subtitle = s.subtitle.slice(0, 100);
+          if (s.description) createPayload.description = s.description.slice(0, 300);
+          if (typeof s.originalPrice === 'number') createPayload.originalPrice = s.originalPrice;
+          if (s.tag) createPayload.tag = s.tag.slice(0, 30);
+          if (s.badgeType) createPayload.badgeType = s.badgeType;
+          await upsertCollectionDoc('sets', s.id, createPayload, { image: newUrl });
+        } else {
+          const newUrl = await uploadFittedImage(fitted.fittedDataUrl, token || '');
+          const putRes = await fetch(`/api/sets/${s.id}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              name: s.name,
+              subtitle: s.subtitle ?? '',
+              description: s.description,
+              price: s.price,
+              originalPrice: s.originalPrice,
+              image: newUrl,
+              tag: s.tag,
+              badgeType: s.badgeType,
+              isPopular: s.isPopular,
+            }),
+          });
+          if (!putRes.ok) throw new Error('Set yenilənə bilmədi.');
+        }
         fixedCount += 1;
       }
 
@@ -719,30 +1026,47 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
         if (already43) continue;
 
         setBatchStoreProgress(`AI düzəldir (${processed}/${total})...`);
-        const fitted = await fitImageWithAi({ existingUrl: c.image }, 'campaign', token);
-        const newUrl = await uploadFittedImage(fitted.fittedDataUrl, token);
-        const putRes = await fetch(`/api/campaigns/${c.id}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            kicker: c.kicker ?? '',
-            title: c.title,
-            highlightTop: c.highlightTop ?? '',
-            highlightValue: c.highlightValue,
-            highlightSuffix: c.highlightSuffix ?? '',
-            ctaLabel: c.ctaLabel,
+        const fitted = await fitImageWithAi({ existingUrl: c.image }, 'campaign', token || '');
+        if (isMenuAdmin) {
+          const newUrl = await uploadPermanentImageToFirestore(fitted.fittedDataUrl);
+          const createPayload: Record<string, unknown> = {
+            title: c.title.slice(0, 80),
+            highlightValue: c.highlightValue.slice(0, 20),
+            ctaLabel: (c.ctaLabel || 'İndi sifariş et').slice(0, 40),
             image: newUrl,
-            linkedItemId: c.linkedItemId ?? '',
-          }),
-        });
-        if (!putRes.ok) throw new Error('Kampaniya yenilənə bilmədi.');
+          };
+          if (c.kicker) createPayload.kicker = c.kicker.slice(0, 80);
+          if (c.highlightTop) createPayload.highlightTop = c.highlightTop.slice(0, 80);
+          if (c.highlightSuffix) createPayload.highlightSuffix = c.highlightSuffix.slice(0, 40);
+          if (c.linkedItemId) createPayload.linkedItemId = c.linkedItemId.slice(0, 128);
+          await upsertCollectionDoc('campaigns', c.id, createPayload, { image: newUrl });
+        } else {
+          const newUrl = await uploadFittedImage(fitted.fittedDataUrl, token || '');
+          const putRes = await fetch(`/api/campaigns/${c.id}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              kicker: c.kicker ?? '',
+              title: c.title,
+              highlightTop: c.highlightTop ?? '',
+              highlightValue: c.highlightValue,
+              highlightSuffix: c.highlightSuffix ?? '',
+              ctaLabel: c.ctaLabel,
+              image: newUrl,
+              linkedItemId: c.linkedItemId ?? '',
+            }),
+          });
+          if (!putRes.ok) throw new Error('Kampaniya yenilənə bilmədi.');
+        }
         fixedCount += 1;
       }
 
-      await onRefreshStorefront();
+      if (!isMenuAdmin) {
+        await onRefreshStorefront();
+      }
       onToast(
         fixedCount > 0
           ? `${fixedCount} set/kampaniya şəkli 4:3 ölçüyə düzəldildi`
@@ -761,24 +1085,53 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
     if (!isMenuAdmin || !user) return;
     setSavingSettings(true);
     try {
-      const idToken = await user.getIdToken();
-      const res = await fetch('/api/founder/settings', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify(settingsDraft),
-      });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        onToast(data.error || 'Ayarlar yadda saxlanmadı');
-        return;
-      }
-      await onRefreshStorefront();
-      onToast('Sayt ayarları yeniləndi');
-    } catch {
-      onToast('Serverlə əlaqə xətası');
+      const cleanPhone = settingsDraft.whatsappNumber.replace(/\D/g, '').slice(0, 20);
+      const normalized: SiteSettings = {
+        brandTitle:
+          (settingsDraft.brandTitle.trim() || DEFAULT_SITE_SETTINGS.brandTitle).slice(0, 40),
+        brandSubtitle:
+          (settingsDraft.brandSubtitle.trim() || DEFAULT_SITE_SETTINGS.brandSubtitle).slice(0, 40),
+        whatsappNumber:
+          cleanPhone.length >= 5 ? cleanPhone : DEFAULT_SITE_SETTINGS.whatsappNumber,
+        adEnabled: Boolean(settingsDraft.adEnabled),
+        adBrand: settingsDraft.adBrand.trim().slice(0, 24),
+        adSubBrand: settingsDraft.adSubBrand.trim().slice(0, 24),
+        adBadge: settingsDraft.adBadge.trim().slice(0, 20),
+        adSubtitle: settingsDraft.adSubtitle.trim().slice(0, 140),
+        adCtaLabel: settingsDraft.adCtaLabel.trim().slice(0, 28),
+        adUrl: settingsDraft.adUrl.trim().slice(0, 300),
+        searchPlaceholder:
+          (
+            settingsDraft.searchPlaceholder.trim() || DEFAULT_SITE_SETTINGS.searchPlaceholder
+          ).slice(0, 80),
+        campaignsTitle:
+          (settingsDraft.campaignsTitle.trim() || DEFAULT_SITE_SETTINGS.campaignsTitle).slice(
+            0,
+            40
+          ),
+        popularSetsTitle:
+          (
+            settingsDraft.popularSetsTitle.trim() || DEFAULT_SITE_SETTINGS.popularSetsTitle
+          ).slice(0, 40),
+      };
+
+      const fsPayload: Record<string, unknown> = { ...normalized };
+      await upsertCollectionDoc('site_settings', 'main', fsPayload, fsPayload);
+
+      void user.getIdToken().then((idToken) =>
+        fetch('/api/founder/settings', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify(normalized),
+        }).catch(() => {})
+      );
+
+      onToast('Sayt ayarları buludda saxlandı');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'site_settings/main');
     } finally {
       setSavingSettings(false);
     }
@@ -854,14 +1207,36 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
           className="h-9.5 w-full rounded-xl border border-[#D4AF66]/20 bg-[#0E0C0A] px-3 text-xs text-[#F7F2E8] placeholder:text-[#7D756A] focus:border-[#D4AF66] focus:outline-none"
         />
 
-        <input
-          type="text"
-          maxLength={100}
-          value={setSubtitle}
-          onChange={(e) => setSetSubtitle(e.target.value)}
-          placeholder="Qısa alt yazı (məs. Dönər + fri + içki)"
-          className="h-9.5 w-full rounded-xl border border-[#D4AF66]/20 bg-[#0E0C0A] px-3 text-xs text-[#F7F2E8] placeholder:text-[#7D756A] focus:border-[#D4AF66] focus:outline-none"
-        />
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10.5px] text-[#9F978A]">Set qrupu:</span>
+            {PRESET_SET_GROUPS.map((group) => {
+              const active = setSubtitle.trim().toLowerCase() === group.toLowerCase();
+              return (
+                <button
+                  key={group}
+                  type="button"
+                  onClick={() => setSetSubtitle(group)}
+                  className={`rounded-lg border px-2 py-1 text-[10.5px] font-medium transition-colors ${
+                    active
+                      ? 'border-[#F1D58E] bg-[#D4AF66] text-[#11100E] font-semibold'
+                      : 'border-[#D4AF66]/25 bg-[#0E0C0A] text-[#D8CFC2] hover:border-[#D4AF66]/60'
+                  }`}
+                >
+                  {group}
+                </button>
+              );
+            })}
+          </div>
+          <input
+            type="text"
+            maxLength={100}
+            value={setSubtitle}
+            onChange={(e) => setSetSubtitle(e.target.value)}
+            placeholder="Set qrupu / alt yazı (məs. Ailə seti, Dostlar seti)"
+            className="h-9.5 w-full rounded-xl border border-[#D4AF66]/20 bg-[#0E0C0A] px-3 text-xs text-[#F7F2E8] placeholder:text-[#7D756A] focus:border-[#D4AF66] focus:outline-none"
+          />
+        </div>
 
         <textarea
           rows={2}
@@ -912,6 +1287,7 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
           value={setImage}
           onChange={setSetImage}
           getAuthToken={getStorefrontAuthToken}
+          uploadImage={isMenuAdmin ? uploadPermanentImageToFirestore : undefined}
           onError={onToast}
         />
 
@@ -954,7 +1330,7 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
             >
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 {item.image && (
-                  <img
+                  <CloudThumb
                     src={item.image}
                     alt={item.name}
                     className="w-14 aspect-[4/3] shrink-0 rounded-lg object-cover border border-[#D4AF66]/20"
@@ -1090,6 +1466,7 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
           value={campImage}
           onChange={setCampImage}
           getAuthToken={getStorefrontAuthToken}
+          uploadImage={isMenuAdmin ? uploadPermanentImageToFirestore : undefined}
           onError={onToast}
         />
 
@@ -1118,7 +1495,7 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
             >
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 {camp.image && (
-                  <img
+                  <CloudThumb
                     src={camp.image}
                     alt={camp.title}
                     className="w-14 aspect-[4/3] shrink-0 rounded-lg object-cover border border-[#D4AF66]/20"
@@ -1262,7 +1639,15 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
                   <LogIn className="h-4 w-4" />
                   <span>{authBusy ? 'Giriş edilir...' : 'Google ilə giriş et'}</span>
                 </button>
-                {authError && <p className="text-[11px] text-red-400">{authError}</p>}
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={handleGoogleRedirectSignIn}
+                  className="w-full text-center text-[11px] font-medium text-[#D4AF66]/85 underline-offset-2 hover:text-[#E4C27A] hover:underline disabled:opacity-50"
+                >
+                  Pəncərə açılmırsa, yönləndirmə ilə daxil ol
+                </button>
+                {authError && <p className="text-[11px] leading-relaxed text-red-400">{authError}</p>}
               </div>
             ) : (
               <div className="flex items-center justify-between gap-3">
@@ -1444,6 +1829,7 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
                       value={dishImage}
                       onChange={setDishImage}
                       getAuthToken={async () => (user ? user.getIdToken() : null)}
+                      uploadImage={uploadPermanentImageToFirestore}
                       onError={onToast}
                     />
 
@@ -1488,7 +1874,7 @@ export const AccountAdminView: React.FC<AccountAdminViewProps> = ({
                         >
                           <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             {item.image && (
-                              <img
+                              <CloudThumb
                                 src={item.image}
                                 alt={item.name}
                                 className="w-14 aspect-[4/3] shrink-0 rounded-lg object-cover border border-[#D4AF66]/20"

@@ -2,14 +2,14 @@
   "entities": {
     "MenuItem": {
       "title": "MenuItem",
-      "description": "A restaurant dish or combo set managed by the admin.",
+      "description": "A restaurant dish managed by the admin.",
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
           "minLength": 1,
           "maxLength": 80,
-          "description": "Display name of the dish or set"
+          "description": "Display name of the dish"
         },
         "subtitle": {
           "type": "string",
@@ -45,7 +45,7 @@
         "image": {
           "type": "string",
           "maxLength": 600,
-          "description": "Image URL or bundled asset path"
+          "description": "Image URL, bundled asset path, or fsmedia:// cloud reference"
         },
         "tag": {
           "type": "string",
@@ -64,6 +64,76 @@
         "isPopular": {
           "type": "boolean",
           "description": "True if featured in Popular Sets"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["name", "price", "category", "isSet", "isPopular", "createdAt", "updatedAt"]
+    },
+    "SetItem": {
+      "title": "SetItem",
+      "description": "A restaurant combo set persisted in Firestore.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of the set"
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Set group name (e.g., Ailə seti, Dostlar seti, Sərfəli menyu)"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Set contents and description"
+        },
+        "price": {
+          "type": "number",
+          "description": "Current price in AZN"
+        },
+        "originalPrice": {
+          "type": "number",
+          "description": "Optional pre-discount price in AZN"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["setler"],
+          "description": "Set category identifier"
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Image URL, bundled asset path, or fsmedia:// cloud reference"
+        },
+        "tag": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Optional highlight label"
+        },
+        "badgeType": {
+          "type": "string",
+          "enum": ["bestseller", "popular", "new"],
+          "description": "Badge icon style"
+        },
+        "isSet": {
+          "type": "boolean",
+          "description": "Always true for sets"
+        },
+        "isPopular": {
+          "type": "boolean",
+          "description": "True if featured on the home screen"
         },
         "createdAt": {
           "type": "string",
@@ -117,7 +187,7 @@
         "image": {
           "type": "string",
           "maxLength": 600,
-          "description": "Campaign image URL"
+          "description": "Campaign image URL or fsmedia:// cloud reference"
         },
         "linkedItemId": {
           "type": "string",
@@ -136,6 +206,77 @@
         }
       },
       "required": ["title", "highlightValue", "ctaLabel", "createdAt", "updatedAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Compressed 4:3 food or campaign image stored permanently in Firestore.",
+      "type": "object",
+      "properties": {
+        "dataUrl": {
+          "type": "string",
+          "minLength": 24,
+          "maxLength": 450000,
+          "description": "Base64 WebP, JPEG, or PNG data URL"
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/webp", "image/jpeg", "image/png"],
+          "description": "Image MIME type"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["dataUrl", "mimeType", "createdAt"]
+    },
+    "SiteSettingsConfig": {
+      "title": "SiteSettingsConfig",
+      "description": "Global site branding, WhatsApp number, section titles, and top ad banner configuration.",
+      "type": "object",
+      "properties": {
+        "brandTitle": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "brandSubtitle": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "whatsappNumber": { "type": "string", "minLength": 5, "maxLength": 20 },
+        "adEnabled": { "type": "boolean" },
+        "adBrand": { "type": "string", "maxLength": 24 },
+        "adSubBrand": { "type": "string", "maxLength": 24 },
+        "adBadge": { "type": "string", "maxLength": 20 },
+        "adSubtitle": { "type": "string", "maxLength": 140 },
+        "adCtaLabel": { "type": "string", "maxLength": 28 },
+        "adUrl": { "type": "string", "maxLength": 300 },
+        "searchPlaceholder": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "campaignsTitle": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "popularSetsTitle": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "brandTitle",
+        "brandSubtitle",
+        "whatsappNumber",
+        "adEnabled",
+        "searchPlaceholder",
+        "campaignsTitle",
+        "popularSetsTitle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CatalogStateConfig": {
+      "title": "CatalogStateConfig",
+      "description": "Tracks IDs of default seeded items explicitly deleted by the Founder.",
+      "type": "object",
+      "properties": {
+        "deletedIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 128 }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deletedIds", "createdAt", "updatedAt"]
     },
     "Order": {
       "title": "Order",
@@ -204,11 +345,27 @@
   "firestore": {
     "/menu_items/{itemId}": {
       "schema": { "$ref": "#/entities/MenuItem" },
-      "description": "Publicly readable dishes and combo sets; admin-only writes."
+      "description": "Publicly readable dishes; admin-only writes."
+    },
+    "/sets/{setId}": {
+      "schema": { "$ref": "#/entities/SetItem" },
+      "description": "Publicly readable combo sets; admin-only writes."
     },
     "/campaigns/{campaignId}": {
       "schema": { "$ref": "#/entities/CampaignSlide" },
       "description": "Publicly readable promotional campaigns; admin-only writes."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Individual compressed dish/set/campaign image docs; get-only public read, admin-only create/delete."
+    },
+    "/site_settings/{configId}": {
+      "schema": { "$ref": "#/entities/SiteSettingsConfig" },
+      "description": "Main storefront settings document (main); get-only public read, admin-only writes."
+    },
+    "/catalog_state/{stateId}": {
+      "schema": { "$ref": "#/entities/CatalogStateConfig" },
+      "description": "Deleted seeded item IDs (main); get-only public read, admin-only writes."
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },

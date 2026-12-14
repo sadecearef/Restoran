@@ -1,3 +1,5 @@
+import { isFirestoreMediaUrl, resolveMediaUrl } from './mediaStore';
+
 export type ImageSlotType = 'dish' | 'set' | 'campaign';
 
 export interface AiImageFitAnalysis {
@@ -126,7 +128,8 @@ export function getTargetDimensions(_slotType?: ImageSlotType): { width: number;
 
 export async function isImageAspect4By3(src: string): Promise<boolean> {
   try {
-    const img = await loadImageElement(src);
+    const resolvedSrc = (await resolveMediaUrl(src)) || src;
+    const img = await loadImageElement(resolvedSrc);
     const w = img.naturalWidth || img.width;
     const h = img.naturalHeight || img.height;
     if (!w || !h) return false;
@@ -376,7 +379,23 @@ export async function fitImageWithAi(
   slotType: ImageSlotType,
   authToken: string
 ): Promise<AiFittedResult> {
-  const imgSrc = source.dataUrl || source.existingUrl;
+  const rawImgSrc = source.dataUrl || source.existingUrl;
+  if (!rawImgSrc) {
+    throw new Error('Şəkil mənbəyi tapılmadı.');
+  }
+
+  let effectiveDataUrl = source.dataUrl;
+  let effectiveExistingUrl = source.existingUrl;
+  if (!effectiveDataUrl && effectiveExistingUrl && isFirestoreMediaUrl(effectiveExistingUrl)) {
+    const resolved = await resolveMediaUrl(effectiveExistingUrl);
+    if (!resolved) {
+      throw new Error('Şəkil yüklənə bilmədi.');
+    }
+    effectiveDataUrl = resolved;
+    effectiveExistingUrl = undefined;
+  }
+
+  const imgSrc = effectiveDataUrl || effectiveExistingUrl;
   if (!imgSrc) {
     throw new Error('Şəkil mənbəyi tapılmadı.');
   }
@@ -397,8 +416,8 @@ export async function fitImageWithAi(
         Authorization: `Bearer ${authToken}`,
       },
       body: JSON.stringify({
-        dataUrl: source.dataUrl,
-        imageUrl: source.existingUrl,
+        dataUrl: effectiveDataUrl,
+        imageUrl: effectiveExistingUrl,
         slotType,
         naturalWidth,
         naturalHeight,

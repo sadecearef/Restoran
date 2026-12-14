@@ -71,6 +71,38 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSetItem(data) {
+      return data.keys().hasAll(['name', 'price', 'category', 'isSet', 'isPopular', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'name',
+          'subtitle',
+          'description',
+          'price',
+          'originalPrice',
+          'category',
+          'image',
+          'tag',
+          'badgeType',
+          'isSet',
+          'isPopular',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 100)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+        data.price is number && data.price > 0 && data.price <= 10000 &&
+        (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice > 0 && data.originalPrice <= 10000)) &&
+        data.category is string && data.category == 'setler' &&
+        (!('image' in data) || (data.image is string && data.image.size() <= 600)) &&
+        (!('tag' in data) || (data.tag is string && data.tag.size() <= 30)) &&
+        (!('badgeType' in data) || (data.badgeType in ['bestseller', 'popular', 'new'])) &&
+        data.isSet is bool && data.isSet == true &&
+        data.isPopular is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidCampaignSlide(data) {
       return data.keys().hasAll(['title', 'highlightValue', 'ctaLabel', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
@@ -93,6 +125,76 @@ service cloud.firestore {
         data.ctaLabel is string && data.ctaLabel.size() >= 1 && data.ctaLabel.size() <= 40 &&
         (!('image' in data) || (data.image is string && data.image.size() <= 600)) &&
         (!('linkedItemId' in data) || (data.linkedItemId is string && data.linkedItemId.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMediaAsset(data) {
+      return data.keys().hasAll(['dataUrl', 'mimeType', 'createdAt']) &&
+        data.keys().hasOnly(['dataUrl', 'mimeType', 'createdAt']) &&
+        data.mimeType is string && data.mimeType in ['image/webp', 'image/jpeg', 'image/png'] &&
+        data.dataUrl is string &&
+        data.dataUrl.size() >= 24 &&
+        data.dataUrl.size() <= 450000 &&
+        (
+          data.dataUrl[0:23] == 'data:image/webp;base64,' ||
+          data.dataUrl[0:23] == 'data:image/jpeg;base64,' ||
+          data.dataUrl[0:22] == 'data:image/png;base64,'
+        ) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll([
+          'brandTitle',
+          'brandSubtitle',
+          'whatsappNumber',
+          'adEnabled',
+          'searchPlaceholder',
+          'campaignsTitle',
+          'popularSetsTitle',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'brandTitle',
+          'brandSubtitle',
+          'whatsappNumber',
+          'adEnabled',
+          'adBrand',
+          'adSubBrand',
+          'adBadge',
+          'adSubtitle',
+          'adCtaLabel',
+          'adUrl',
+          'searchPlaceholder',
+          'campaignsTitle',
+          'popularSetsTitle',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.brandTitle is string && data.brandTitle.size() >= 1 && data.brandTitle.size() <= 40 &&
+        data.brandSubtitle is string && data.brandSubtitle.size() >= 1 && data.brandSubtitle.size() <= 40 &&
+        data.whatsappNumber is string && data.whatsappNumber.size() >= 5 && data.whatsappNumber.size() <= 20 &&
+        data.adEnabled is bool &&
+        (!('adBrand' in data) || (data.adBrand is string && data.adBrand.size() <= 24)) &&
+        (!('adSubBrand' in data) || (data.adSubBrand is string && data.adSubBrand.size() <= 24)) &&
+        (!('adBadge' in data) || (data.adBadge is string && data.adBadge.size() <= 20)) &&
+        (!('adSubtitle' in data) || (data.adSubtitle is string && data.adSubtitle.size() <= 140)) &&
+        (!('adCtaLabel' in data) || (data.adCtaLabel is string && data.adCtaLabel.size() <= 28)) &&
+        (!('adUrl' in data) || (data.adUrl is string && data.adUrl.size() <= 300)) &&
+        data.searchPlaceholder is string && data.searchPlaceholder.size() >= 1 && data.searchPlaceholder.size() <= 80 &&
+        data.campaignsTitle is string && data.campaignsTitle.size() >= 1 && data.campaignsTitle.size() <= 40 &&
+        data.popularSetsTitle is string && data.popularSetsTitle.size() >= 1 && data.popularSetsTitle.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogState(data) {
+      return data.keys().hasAll(['deletedIds', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['deletedIds', 'createdAt', 'updatedAt']) &&
+        data.deletedIds is list &&
+        data.deletedIds.size() <= 300 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -130,7 +232,7 @@ service cloud.firestore {
       allow get: if docId == 'connection';
     }
 
-    // Menu Items & Combo Sets (Public read, Admin-only write)
+    // Menu Items (Public read, Admin-only write)
     match /menu_items/{itemId} {
       allow get: if isValidId(itemId);
       allow list: if true;
@@ -161,6 +263,37 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(itemId);
     }
 
+    // Combo Sets (Public read, Admin-only write)
+    match /sets/{setId} {
+      allow get: if isValidId(setId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(setId) &&
+        isValidSetItem(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(setId) &&
+        isValidSetItem(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'subtitle',
+          'description',
+          'price',
+          'originalPrice',
+          'category',
+          'image',
+          'tag',
+          'badgeType',
+          'isSet',
+          'isPopular',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(setId);
+    }
+
     // Campaign Slides (Public read, Admin-only write)
     match /campaigns/{campaignId} {
       allow get: if isValidId(campaignId);
@@ -187,6 +320,68 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(campaignId);
+    }
+
+    // Permanent Media Assets (Public single-doc get by ID, Admin-only create/delete)
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow create: if isAdmin() &&
+        isValidId(mediaId) &&
+        isValidMediaAsset(incoming()) &&
+        incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(mediaId);
+    }
+
+    // Site Settings (Public get on 'main', Admin-only write)
+    match /site_settings/{configId} {
+      allow get: if configId == 'main';
+      allow create: if isAdmin() &&
+        configId == 'main' &&
+        isValidSiteSettings(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        configId == 'main' &&
+        isValidSiteSettings(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'brandTitle',
+          'brandSubtitle',
+          'whatsappNumber',
+          'adEnabled',
+          'adBrand',
+          'adSubBrand',
+          'adBadge',
+          'adSubtitle',
+          'adCtaLabel',
+          'adUrl',
+          'searchPlaceholder',
+          'campaignsTitle',
+          'popularSetsTitle',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && configId == 'main';
+    }
+
+    // Catalog State / Tombstones for Deleted Seeded Items (Public get on 'main', Admin-only write)
+    match /catalog_state/{stateId} {
+      allow get: if stateId == 'main';
+      allow create: if isAdmin() &&
+        stateId == 'main' &&
+        isValidCatalogState(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        stateId == 'main' &&
+        isValidCatalogState(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'deletedIds',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && stateId == 'main';
     }
 
     // Customer Orders (Owner or Admin read; Authenticated owner create; Admin status update)

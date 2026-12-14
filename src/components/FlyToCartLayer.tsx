@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { UtensilsCrossed } from 'lucide-react';
+import { useResolvedImageSrc } from '../lib/mediaStore';
 
 export interface FlyingCartOrb {
   id: string;
@@ -17,6 +18,7 @@ interface FlyToCartLayerProps {
 
 const SingleFlyingOrb: React.FC<{ orb: FlyingCartOrb }> = ({ orb }) => {
   const [progress, setProgress] = useState(0);
+  const resolvedImage = useResolvedImageSrc(orb.image);
 
   useEffect(() => {
     let rafId = 0;
@@ -53,9 +55,9 @@ const SingleFlyingOrb: React.FC<{ orb: FlyingCartOrb }> = ({ orb }) => {
       }}
       className="fixed left-0 top-0 z-[70] flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 border-[#F3D892] bg-[#14100C] shadow-[0_0_22px_rgba(228,194,122,0.75)] will-change-transform"
     >
-      {orb.image ? (
+      {resolvedImage ? (
         <img
-          src={orb.image}
+          src={resolvedImage}
           alt={orb.label}
           referrerPolicy="no-referrer"
           className="h-full w-full object-cover"
